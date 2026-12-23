@@ -38,13 +38,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.MtProxyLink
 import com.example.data.ProxyConfigEngine
+import com.example.data.RenderWsMint
 import com.example.omega.OmegaConnectionState
 import com.example.omega.OmegaServerNode
 import com.example.omega.OperatingMode
+import com.example.omega.SecureCredentialStore
 import com.example.ui.omega.OmegaAmbientBackground
 import com.example.ui.omega.OmegaDashboardScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.ShiwaViewModel
+import com.example.vpn.OmegaVpnService
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,10 +58,8 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Single-page Turbo app. No drawer, no bottom navigation, no second screen:
- * the preserved dashboard is the whole app. Setup lives in a dialog on that page,
- * and one row deep-links to Accessibility settings to enable the floating ball
- * (Android only allows the user to enable an accessibility service there).
+ * Single-page Turbo app. The page mirrors the REAL tunnel state
+ * (OmegaVpnService.runtimeStatus), including tunnels started by the floating ball.
  */
 @Composable
 fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
@@ -82,6 +83,7 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
     val activeNodeId by viewModel.activeNodeId.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+    val vpnRuntime by OmegaVpnService.runtimeStatus.collectAsStateWithLifecycle()
     val activeNode = remember(serverNodes, activeNodeId) {
         serverNodes.firstOrNull { it.id == activeNodeId } ?: serverNodes.firstOrNull()
     }
@@ -100,21 +102,31 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { launchVpnFlow() }
+    val onMintRenderNode: suspend (String) -> Result<String> = { tokenInput ->
+        val vault = SecureCredentialStore(context.applicationContext)
+        val token = tokenInput.trim().ifBlank { vault.getSecret("ws_admin_token") }
+        if (tokenInput.trim().isNotBlank()) vault.putSecret("ws_admin_token", token)
+        RenderWsMint.mint(token)
+    }
     val onPowerToggle: () -> Unit = {
-        when (connectionState) {
-            is OmegaConnectionState.Connected,
-            is OmegaConnectionState.Preparing,
-            is OmegaConnectionState.Connecting,
-            is OmegaConnectionState.Verifying -> viewModel.disconnect(context)
-            OmegaConnectionState.Disconnected,
-            is OmegaConnectionState.Failed -> {
-                if (activeNode == null) {
-                    Toast.makeText(context, "Setup Turbo first: tap Location and paste your VPN config", Toast.LENGTH_LONG).show()
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else launchVpnFlow()
+        if (vpnRuntime.isTunnelActive) {
+            viewModel.disconnect(context)
+        } else {
+            when (connectionState) {
+                is OmegaConnectionState.Connected,
+                is OmegaConnectionState.Preparing,
+                is OmegaConnectionState.Connecting,
+                is OmegaConnectionState.Verifying -> viewModel.disconnect(context)
+                OmegaConnectionState.Disconnected,
+                is OmegaConnectionState.Failed -> {
+                    if (activeNode == null) {
+                        Toast.makeText(context, "Setup Turbo first: tap Location and paste your VPN config", Toast.LENGTH_LONG).show()
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else launchVpnFlow()
+                }
             }
         }
     }
@@ -152,7 +164,7 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
                 prefs.edit().putString("turbo_mtproxy_activated_fp", mtCfg.fingerprint()).apply()
                 mtActivatedFp = mtCfg.fingerprint()
             }.onFailure {
-                Toast.makeText(context, "Telegram not found: open ${mtCfg.toTelegramDeepLink()}", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Telegram not found: open " + mtCfg.toTelegramDeepLink(), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -174,6 +186,8 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
                     onOpenFloatingBallSettings = {
                         runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                     },
+                    tunnelActive = vpnRuntime.isTunnelActive,
+                    onMintRenderNode = onMintRenderNode,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -183,10 +197,6 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
 
 /** True when Settings > Accessibility > Installed apps > Omega VPN floating ball is on. */
 private fun isFloatingBallEnabled(context: Context): Boolean {
-    val enabled = Settings.Secure.getString(
-        context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return false
-    return enabled.split(':').any {
-        it.contains(context.packageName) && it.contains("OmegaAccessibilityService")
-    }
+    val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+    return enabled.split(':').any { it.contains(context.packageName) && it.contains("OmegaAccessibilityService") }
 }
