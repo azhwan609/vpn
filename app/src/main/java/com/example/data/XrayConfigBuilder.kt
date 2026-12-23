@@ -56,7 +56,7 @@ object XrayConfigBuilder {
             ),
             "routing" to buildRouting(options)
         )
-        return mapAdapter.toJson(normalizeNumbers(root))
+        return mapAdapter.toJson(root.mapValues { (_, value) -> normalizeNumbers(value) })
     }
 
     fun buildFullConfigFromUri(uri: String, options: Options = Options()): Result<String> =
