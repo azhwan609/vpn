@@ -453,6 +453,10 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
                                             },
                                             onImportCreatedUri = { uri ->
                                                 viewModel.importUriIntoBuilderAndNavigate(uri)
+                                            },
+                                            controlPlaneNodes = serverNodes,
+                                            onImportControlPlaneNodes = { nodes ->
+                                                viewModel.importControlPlaneNodes(nodes)
                                             }
                                         )
                                     }

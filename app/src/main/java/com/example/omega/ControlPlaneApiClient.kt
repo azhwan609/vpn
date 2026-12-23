@@ -30,7 +30,12 @@ data class ControlPlaneNodeDto(
 )
 
 @JsonClass(generateAdapter = true)
-private data class EgressDto(@param:Json(name = "ip") val ip: String = "")
+private data class EgressDto(@param:Json(name = "egress_ip") val ip: String = "")
+
+@JsonClass(generateAdapter = true)
+private data class NodesResponseDto(
+    @param:Json(name = "nodes") val nodes: List<ControlPlaneNodeDto> = emptyList()
+)
 
 /**
  * HTTPS-only client for the Omega control-plane API deployed on Render
@@ -53,14 +58,16 @@ class ControlPlaneApiClient(
 
     private val moshi: Moshi = Moshi.Builder().build()
     private val nodeAdapter = moshi.adapter(ControlPlaneNodeDto::class.java)
-    private val nodeListAdapter = moshi.adapter<List<ControlPlaneNodeDto>>(
-        Types.newParameterizedType(List::class.java, ControlPlaneNodeDto::class.java)
-    )
+    private val nodeListAdapter = moshi.adapter(NodesResponseDto::class.java)
     private val egressAdapter = moshi.adapter(EgressDto::class.java)
 
     fun saveCredentials(baseUrl: String, token: String) {
         store.putSecret(KEY_BASE_URL, baseUrl.trim().trimEnd('/'))
         store.putSecret(KEY_TOKEN, token.trim())
+    }
+
+    fun saveBaseUrl(baseUrl: String) {
+        store.putSecret(KEY_BASE_URL, baseUrl.trim().trimEnd('/'))
     }
 
     fun savedBaseUrl(): String = store.getSecret(KEY_BASE_URL).orEmpty()
@@ -102,7 +109,7 @@ class ControlPlaneApiClient(
         http.newCall(req).execute().use { resp ->
             check(resp.isSuccessful) { "Control plane list failed (HTTP ${resp.code})" }
             val body = resp.body?.string().orEmpty()
-            nodeListAdapter.fromJson(body).orEmpty()
+            nodeListAdapter.fromJson(body)?.nodes.orEmpty()
         }
     }
 

@@ -92,15 +92,18 @@ fun ControlPlaneSyncCard(
                 Button(
                     enabled = !busy,
                     onClick = {
-                        client.saveCredentials(baseUrl, token.ifBlank { client.savedBaseUrl().let { "" } })
-                        if (token.isNotBlank()) client.saveCredentials(baseUrl, token)
+                        if (token.isNotBlank()) {
+                            client.saveCredentials(baseUrl, token)
+                        } else {
+                            client.saveBaseUrl(baseUrl)
+                        }
                         status = "Credentials saved to vault"
                     }
                 ) { Text("Save") }
                 OutlinedButton(
                     enabled = !busy,
                     onClick = {
-                        client.saveCredentials(baseUrl, token)
+                        if (token.isNotBlank()) client.saveCredentials(baseUrl, token) else client.saveBaseUrl(baseUrl)
                         run("Health") { if (client.health()) "Control plane is healthy" else "Health check failed" }
                     }
                 ) { Text("Health") }
@@ -109,7 +112,7 @@ fun ControlPlaneSyncCard(
                 Button(
                     enabled = !busy,
                     onClick = {
-                        client.saveCredentials(baseUrl, token)
+                        if (token.isNotBlank()) client.saveCredentials(baseUrl, token) else client.saveBaseUrl(baseUrl)
                         run("Pull") {
                             val remote = client.listNodes().map { client.dtoToOmegaNode(it) }
                             onRemoteNodes(remote)
@@ -120,7 +123,7 @@ fun ControlPlaneSyncCard(
                 OutlinedButton(
                     enabled = !busy && localNodes.isNotEmpty(),
                     onClick = {
-                        client.saveCredentials(baseUrl, token)
+                        if (token.isNotBlank()) client.saveCredentials(baseUrl, token) else client.saveBaseUrl(baseUrl)
                         run("Push") {
                             var ok = 0
                             for (node in localNodes) {

@@ -68,6 +68,7 @@ import com.example.data.ProxyProtocol
 import com.example.omega.CheckStatus
 import com.example.omega.CreatedServerClient
 import com.example.omega.OmegaSecuritySettings
+import com.example.omega.OmegaServerNode
 import com.example.omega.PanelInboundSummary
 import com.example.omega.PanelType
 import com.example.omega.ServerPanelProfile
@@ -105,6 +106,8 @@ fun OmegaValidationScreen(
     onCreate3xUiClient: (ServerPanelProfile, String, PanelInboundSummary, String, Int, Int) -> Unit,
     onCreateMarzbanUser: (ServerPanelProfile, String, String, ProxyProtocol, Int, Int) -> Unit,
     onImportCreatedUri: (String) -> Unit,
+    controlPlaneNodes: List<OmegaServerNode> = emptyList(),
+    onImportControlPlaneNodes: (List<OmegaServerNode>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -160,6 +163,13 @@ fun OmegaValidationScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
+
+            // CONTROL PLANE SYNC (RENDER GO API)
+            ControlPlaneSyncCard(
+                localNodes = controlPlaneNodes,
+                onRemoteNodes = onImportControlPlaneNodes,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // 1. REAL 3X-UI / X-UI & MARZBAN API CONNECTOR
             OmegaGlassCard(modifier = Modifier.fillMaxWidth()) {

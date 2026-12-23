@@ -11,6 +11,7 @@ import com.example.data.NavSection
 import com.example.data.OpenRouterService
 import com.example.data.ProxyConfigDraft
 import com.example.data.ProxyConfigEngine
+import com.example.data.XrayConfigBuilder
 import com.example.data.ProxyProtocol
 import com.example.data.QuickPreset
 import com.example.data.SavedProxyConfig
@@ -623,6 +624,15 @@ Format the response clearly with:
     fun activeNode(): OmegaServerNode? =
         _serverNodes.value.firstOrNull { it.id == _activeNodeId.value } ?: _serverNodes.value.firstOrNull()
 
+    /** Merge nodes pulled from the Render control plane (dedupe by id, remote first). */
+    fun importControlPlaneNodes(remote: List<OmegaServerNode>) {
+        if (remote.isEmpty()) return
+        val merged = (remote + _serverNodes.value).distinctBy { it.id }
+        _serverNodes.value = merged
+        if (_activeNodeId.value == null) _activeNodeId.value = merged.firstOrNull()?.id
+        persistServerNodes(merged)
+    }
+
     private fun startTrafficTelemetryLoop() {
         telemetryJob?.cancel()
         telemetryJob = viewModelScope.launch {
@@ -710,6 +720,15 @@ Format the response clearly with:
             var tunnelOk = false
             if (mode == OperatingMode.VPN_ONLY || mode == OperatingMode.VPN_PROXY_CHAIN) {
                 _connectionState.value = OmegaConnectionState.Connecting("Establishing TUN interface…")
+                val xrayJson = runCatching {
+                    XrayConfigBuilder.buildFullConfig(
+                        draft = _proxyConfigDraft.value,
+                        options = XrayConfigBuilder.Options(
+                            dnsServer = sec.dnsServer.ifBlank { "1.1.1.1" },
+                            blockIpv6 = sec.ipv6LeakProtection
+                        )
+                    )
+                }.getOrNull()
                 val startIntent = Intent(context, OmegaVpnService::class.java).apply {
                     action = OmegaVpnService.ACTION_START
                     putExtra(OmegaVpnService.EXTRA_SERVER_NAME, node.name)
@@ -718,6 +737,10 @@ Format the response clearly with:
                     putExtra(OmegaVpnService.EXTRA_KILL_SWITCH, sec.killSwitchEnabled)
                     putExtra(OmegaVpnService.EXTRA_PER_APP_LIST, sec.perAppPackages)
                     putExtra(OmegaVpnService.EXTRA_INCLUDE_ONLY, sec.includeOnlySelectedApps)
+                    if (xrayJson != null) {
+                        putExtra(OmegaVpnService.EXTRA_XRAY_CONFIG_JSON, xrayJson)
+                        putExtra(OmegaVpnService.EXTRA_EXPECTED_EGRESS_IP, node.expectedStaticIp)
+                    }
                 }
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                     context.startForegroundService(startIntent)
