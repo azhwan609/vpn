@@ -1,0 +1,29 @@
+name: bundle-libxray
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and verify official AndroidLibXrayLite AAR
+        run: |
+          curl -fsSL -o /tmp/libv2ray.aar "https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.11/libv2ray.aar"
+          echo "228e169a49c44a7f49474c8eff900201c035f2e1abe16088dfeeaee491544d20  /tmp/libv2ray.aar" | sha256sum -c -
+          mkdir -p app/libs
+          cp /tmp/libv2ray.aar app/libs/libv2ray.aar
+          printf '%s\n' '# Bundled native libraries' '' '## libv2ray.aar' '' '- Project: 2dust/AndroidLibXrayLite (Xray-core for Android)' '- Version: v26.12.11 (Xray-core 26.12.x)' '- Source: https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.11/libv2ray.aar' '- SHA-256: 228e169a49c44a7f49474c8eff900201c035f2e1abe16088dfeeaee491544d20' '- ABIs: arm64-v8a, armeabi-v7a, x86, x86_64 (64-bit .so are 16KB-page aligned)' '' 'Bundled statically at build time via implementation(files("libs/libv2ray.aar")).' 'No native code is ever downloaded at runtime (Google Play DCL compliant).' > app/libs/README.md
+      - name: Commit AAR
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f app/libs/libv2ray.aar app/libs/README.md
+          git diff --cached --quiet && echo "no changes" || git commit -m "build(android): bundle official AndroidLibXrayLite v26.12.11 AAR (static, verified SHA-256)"
+          git push
