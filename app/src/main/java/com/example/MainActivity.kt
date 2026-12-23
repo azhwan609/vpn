@@ -9,6 +9,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.MtProxyLink
@@ -51,9 +56,9 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Single-page Turbo app. No drawer, no bottom navigation, no second screen:
- * the preserved dashboard is the whole app. Setup lives in a dialog on that page.
- * Turbo state is kept here (not in the legacy ViewModel) so the proven connection
- * engine in ShiwaViewModel / OmegaVpnService stays untouched.
+ * the preserved dashboard is the whole app. Setup lives in a dialog on that page,
+ * and one row deep-links to Accessibility settings to enable the floating ball
+ * (Android only allows the user to enable an accessibility service there).
  */
 @Composable
 fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
@@ -63,7 +68,15 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
     var mtActivatedFp by remember { mutableStateOf(prefs.getString("turbo_mtproxy_activated_fp", "") ?: "") }
     val mtCfg = remember(mtProxyLink) { MtProxyLink.parse(mtProxyLink).getOrNull() }
     val mtActivationPending = mtCfg != null && mtActivatedFp != mtCfg.fingerprint()
-
+    var floatingBallEnabled by remember { mutableStateOf(isFloatingBallEnabled(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) floatingBallEnabled = isFloatingBallEnabled(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val operatingMode by viewModel.operatingMode.collectAsStateWithLifecycle()
     val serverNodes by viewModel.serverNodes.collectAsStateWithLifecycle()
     val activeNodeId by viewModel.activeNodeId.collectAsStateWithLifecycle()
@@ -72,10 +85,7 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
     val activeNode = remember(serverNodes, activeNodeId) {
         serverNodes.firstOrNull { it.id == activeNodeId } ?: serverNodes.firstOrNull()
     }
-
-    // The only mode of this app is the Turbo combo (legacy enum value VPN_PROXY_CHAIN).
     LaunchedEffect(Unit) { viewModel.setOperatingMode(OperatingMode.VPN_PROXY_CHAIN) }
-
     val vpnPrepareLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -160,9 +170,23 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
                     onRunProbe = { viewModel.probeNode(activeNode) },
                     onApplyTurboSetup = onApplyTurboSetup,
                     onActivateMtProxy = onActivateMtProxy,
+                    floatingBallEnabled = floatingBallEnabled,
+                    onOpenFloatingBallSettings = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
         }
+    }
+}
+
+/** True when Settings > Accessibility > Installed apps > Omega VPN floating ball is on. */
+private fun isFloatingBallEnabled(context: Context): Boolean {
+    val enabled = Settings.Secure.getString(
+        context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    ) ?: return false
+    return enabled.split(':').any {
+        it.contains(context.packageName) && it.contains("OmegaAccessibilityService")
     }
 }
