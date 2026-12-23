@@ -23,8 +23,12 @@ object XrayConfigBuilder {
         val blockIpv6: Boolean = true,
         val logLevel: String = "warning",
         val freedomDomainStrategy: String = "UseIPv4",
-        /** Turbo: route Telegram via a dedicated non-muxed clone of the VPN outbound. */
-        val enableTelegramTurbo: Boolean = false
+        /**
+         * Turbo is ON by default: this app's only mode is the combined Turbo mode, so every
+         * tunnel built by the existing ViewModel automatically gets the dedicated,
+         * non-muxed Telegram outbound. Pass false in tests / legacy callers to opt out.
+         */
+        val enableTelegramTurbo: Boolean = true
     )
 
     private val moshi: Moshi = Moshi.Builder().build()
@@ -49,7 +53,6 @@ object XrayConfigBuilder {
             "protocol" to "blackhole",
             "settings" to emptyMap<String, Any>()
         )
-
         val root = linkedMapOf<String, Any?>(
             "log" to mapOf("loglevel" to options.logLevel),
             "dns" to buildDns(options),
@@ -66,29 +69,17 @@ object XrayConfigBuilder {
     fun buildFullConfigFromUri(uri: String, options: Options = Options()): Result<String> =
         ProxyConfigEngine.parseShareUri(uri).map { buildFullConfig(it, options) }
 
-    private fun inbound(
-        tag: String,
-        protocol: String,
-        port: Int,
-        settings: Map<String, Any?>
-    ): Map<String, Any?> = mapOf(
+    private fun inbound(tag: String, protocol: String, port: Int, settings: Map<String, Any?>): Map<String, Any?> = mapOf(
         "tag" to tag,
         "listen" to "127.0.0.1",
         "port" to port,
         "protocol" to protocol,
         "settings" to settings,
-        "sniffing" to mapOf(
-            "enabled" to true,
-            "destOverride" to listOf("http", "tls", "quic")
-        )
+        "sniffing" to mapOf("enabled" to true, "destOverride" to listOf("http", "tls", "quic"))
     )
 
     private fun buildDns(options: Options): Map<String, Any?> {
-        val doh = if (options.dnsServer.startsWith("http")) {
-            options.dnsServer
-        } else {
-            "https://${options.dnsServer.trim()}/dns-query"
-        }
+        val doh = if (options.dnsServer.startsWith("http")) options.dnsServer else "https://${options.dnsServer.trim()}/dns-query"
         return mapOf(
             "servers" to listOf(doh, "localhost"),
             "queryStrategy" to if (options.blockIpv6) "UseIPv4" else "UseIP"
@@ -97,10 +88,7 @@ object XrayConfigBuilder {
 
     private fun buildRouting(options: Options): Map<String, Any?> {
         val rules = mutableListOf<Map<String, Any?>>()
-        // DNS lookups stay inside the tunnel (no ISP DNS leak).
         rules += mapOf("type" to "field", "port" to "53", "outboundTag" to "proxy")
-        // Private / LAN ranges never leave the device. This is geoip:private expanded to
-        // CIDRs so the rule also works without an external geoip database lookup.
         rules += mapOf(
             "type" to "field",
             "ip" to listOf(
@@ -114,19 +102,10 @@ object XrayConfigBuilder {
             // long-lived MTProto sessions). Its traffic still leaves via the same VPN server;
             // when the user activates an MTProxy in Telegram, that MTProxy connection is
             // carried inside this TUN, so VPN + MTProxy are on together with one button.
-            rules += mapOf(
-                "type" to "field",
-                "domain" to TelegramDcRanges.DOMAINS,
-                "outboundTag" to "tg-turbo"
-            )
-            rules += mapOf(
-                "type" to "field",
-                "ip" to TelegramDcRanges.IPV4_CIDRS,
-                "outboundTag" to "tg-turbo"
-            )
+            rules += mapOf("type" to "field", "domain" to TelegramDcRanges.DOMAINS, "outboundTag" to "tg-turbo")
+            rules += mapOf("type" to "field", "ip" to TelegramDcRanges.IPV4_CIDRS, "outboundTag" to "tg-turbo")
         }
         if (options.blockIpv6) {
-            // Global IPv6 is blackholed (TUN also drops IPv6 routes when leak protection is on).
             rules += mapOf("type" to "field", "ip" to listOf("2000::/3"), "outboundTag" to "block")
         }
         return mapOf("domainStrategy" to "IPIfNonMatch", "rules" to rules)
