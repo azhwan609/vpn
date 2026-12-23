@@ -22,7 +22,9 @@ object XrayConfigBuilder {
         val dnsServer: String = "1.1.1.1",
         val blockIpv6: Boolean = true,
         val logLevel: String = "warning",
-        val freedomDomainStrategy: String = "UseIPv4"
+        val freedomDomainStrategy: String = "UseIPv4",
+        /** Turbo: route Telegram via a dedicated non-muxed clone of the VPN outbound. */
+        val enableTelegramTurbo: Boolean = false
     )
 
     private val moshi: Moshi = Moshi.Builder().build()
@@ -33,6 +35,20 @@ object XrayConfigBuilder {
     fun buildFullConfig(draft: ProxyConfigDraft, options: Options = Options()): String {
         val outbound = parseObject(ProxyConfigEngine.buildXrayOutboundJson(draft))
         outbound["tag"] = "proxy"
+        val outbounds = mutableListOf<Map<String, Any?>>(outbound)
+        if (options.enableTelegramTurbo) {
+            outbounds += buildTelegramTurboOutbound(draft)
+        }
+        outbounds += mapOf(
+            "tag" to "direct",
+            "protocol" to "freedom",
+            "settings" to mapOf("domainStrategy" to options.freedomDomainStrategy)
+        )
+        outbounds += mapOf(
+            "tag" to "block",
+            "protocol" to "blackhole",
+            "settings" to emptyMap<String, Any>()
+        )
 
         val root = linkedMapOf<String, Any?>(
             "log" to mapOf("loglevel" to options.logLevel),
@@ -41,19 +57,7 @@ object XrayConfigBuilder {
                 inbound("socks-in", "socks", options.socksPort, mapOf("auth" to "noauth", "udp" to true)),
                 inbound("http-in", "http", options.httpPort, emptyMap())
             ),
-            "outbounds" to listOf(
-                outbound,
-                mapOf(
-                    "tag" to "direct",
-                    "protocol" to "freedom",
-                    "settings" to mapOf("domainStrategy" to options.freedomDomainStrategy)
-                ),
-                mapOf(
-                    "tag" to "block",
-                    "protocol" to "blackhole",
-                    "settings" to emptyMap<String, Any>()
-                )
-            ),
+            "outbounds" to outbounds,
             "routing" to buildRouting(options)
         )
         return mapAdapter.toJson(root.mapValues { (_, value) -> normalizeNumbers(value) })
@@ -105,11 +109,47 @@ object XrayConfigBuilder {
             ),
             "outboundTag" to "direct"
         )
+        if (options.enableTelegramTurbo) {
+            // Telegram first: dedicated outbound, never muxed (mux stalls Telegram media /
+            // long-lived MTProto sessions). Its traffic still leaves via the same VPN server;
+            // when the user activates an MTProxy in Telegram, that MTProxy connection is
+            // carried inside this TUN, so VPN + MTProxy are on together with one button.
+            rules += mapOf(
+                "type" to "field",
+                "domain" to TelegramDcRanges.DOMAINS,
+                "outboundTag" to "tg-turbo"
+            )
+            rules += mapOf(
+                "type" to "field",
+                "ip" to TelegramDcRanges.IPV4_CIDRS,
+                "outboundTag" to "tg-turbo"
+            )
+        }
         if (options.blockIpv6) {
             // Global IPv6 is blackholed (TUN also drops IPv6 routes when leak protection is on).
             rules += mapOf("type" to "field", "ip" to listOf("2000::/3"), "outboundTag" to "block")
         }
         return mapOf("domainStrategy" to "IPIfNonMatch", "rules" to rules)
+    }
+
+    /**
+     * Clone of the main VPN outbound for Telegram: same server/credentials, but mux OFF and
+     * TCP Fast Open on. Cloning (instead of a second hand-written protocol block) guarantees
+     * VLESS/Trojan + REALITY/WS/gRPC settings can never drift from the web path.
+     */
+    private fun buildTelegramTurboOutbound(draft: ProxyConfigDraft): Map<String, Any?> {
+        val tg = parseObject(ProxyConfigEngine.buildXrayOutboundJson(draft))
+        tg["tag"] = "tg-turbo"
+        tg["mux"] = mapOf("enabled" to false, "concurrency" to -1)
+        @Suppress("UNCHECKED_CAST")
+        val stream = (tg["streamSettings"] as? Map<String, Any?>)?.toMutableMap() ?: mutableMapOf()
+        @Suppress("UNCHECKED_CAST")
+        val sockopt = (stream["sockopt"] as? Map<String, Any?>)?.toMutableMap() ?: mutableMapOf()
+        sockopt["tcpFastOpen"] = true
+        sockopt["tcpKeepAliveInterval"] = 15
+        stream["sockopt"] = sockopt
+        tg["streamSettings"] = stream
+        return tg
     }
 
     private fun parseObject(json: String): MutableMap<String, Any?> {
