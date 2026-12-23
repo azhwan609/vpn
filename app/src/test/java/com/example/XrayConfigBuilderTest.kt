@@ -3,6 +3,7 @@ package com.example
 import com.example.data.ProxyConfigDraft
 import com.example.data.ProxyProtocol
 import com.example.data.SecurityType
+import com.example.data.TelegramDcRanges
 import com.example.data.TransportType
 import com.example.data.XrayConfigBuilder
 import com.squareup.moshi.Moshi
@@ -43,17 +44,11 @@ class XrayConfigBuilderTest {
     @Test
     fun realityVisionConfigIsValid() {
         val draft = ProxyConfigDraft(
-            protocol = ProxyProtocol.VLESS,
-            address = "203.0.113.10",
-            port = "443",
-            uuid = "11111111-2222-3333-4444-555555555555",
-            flow = "xtls-rprx-vision",
-            transport = TransportType.TCP,
-            security = SecurityType.REALITY,
-            sni = "www.google.com",
-            fingerprint = "chrome",
-            realityPublicKey = "TEST_PUBLIC_KEY",
-            realityShortId = "ab12cd34"
+            protocol = ProxyProtocol.VLESS, address = "203.0.113.10", port = "443",
+            uuid = "11111111-2222-3333-4444-555555555555", flow = "xtls-rprx-vision",
+            transport = TransportType.TCP, security = SecurityType.REALITY,
+            sni = "www.google.com", fingerprint = "chrome",
+            realityPublicKey = "TEST_PUBLIC_KEY", realityShortId = "ab12cd34"
         )
         val json = XrayConfigBuilder.buildFullConfig(draft)
         val outbound = proxyOutbound(json)
@@ -62,26 +57,16 @@ class XrayConfigBuilderTest {
         assertEquals("TEST_PUBLIC_KEY", outbound.dig("streamSettings", "realitySettings", "publicKey"))
         assertEquals("ab12cd34", outbound.dig("streamSettings", "realitySettings", "shortId"))
         assertEquals("www.google.com", outbound.dig("streamSettings", "realitySettings", "serverName"))
-        assertEquals(
-            "xtls-rprx-vision",
-            outbound.dig("settings", "vnext", "0", "users", "0", "flow")
-        )
-        // Client configs must never carry a REALITY private key.
+        assertEquals("xtls-rprx-vision", outbound.dig("settings", "vnext", "0", "users", "0", "flow"))
         assertFalse(json.contains("privateKey"))
     }
 
     @Test
     fun wsTlsConfigIsValid() {
         val draft = ProxyConfigDraft(
-            protocol = ProxyProtocol.VLESS,
-            address = "cdn.example.com",
-            port = "443",
-            uuid = "11111111-2222-3333-4444-555555555555",
-            transport = TransportType.WS,
-            wsPath = "/omega-ws",
-            wsHost = "cdn.example.com",
-            security = SecurityType.TLS,
-            sni = "cdn.example.com"
+            protocol = ProxyProtocol.VLESS, address = "cdn.example.com", port = "443",
+            uuid = "11111111-2222-3333-4444-555555555555", transport = TransportType.WS,
+            wsPath = "/omega-ws", wsHost = "cdn.example.com", security = SecurityType.TLS, sni = "cdn.example.com"
         )
         val outbound = proxyOutbound(XrayConfigBuilder.buildFullConfig(draft))
         assertEquals("ws", outbound.dig("streamSettings", "network"))
@@ -93,15 +78,9 @@ class XrayConfigBuilderTest {
     @Test
     fun grpcTlsConfigIsValid() {
         val draft = ProxyConfigDraft(
-            protocol = ProxyProtocol.VLESS,
-            address = "grpc.example.com",
-            port = "443",
-            uuid = "11111111-2222-3333-4444-555555555555",
-            transport = TransportType.GRPC,
-            grpcServiceName = "mysvc",
-            grpcMode = "gun",
-            security = SecurityType.TLS,
-            sni = "grpc.example.com"
+            protocol = ProxyProtocol.VLESS, address = "grpc.example.com", port = "443",
+            uuid = "11111111-2222-3333-4444-555555555555", transport = TransportType.GRPC,
+            grpcServiceName = "mysvc", grpcMode = "gun", security = SecurityType.TLS, sni = "grpc.example.com"
         )
         val outbound = proxyOutbound(XrayConfigBuilder.buildFullConfig(draft))
         assertEquals("grpc", outbound.dig("streamSettings", "network"))
@@ -112,28 +91,22 @@ class XrayConfigBuilderTest {
     @Test
     fun trojanTlsConfigIsValid() {
         val draft = ProxyConfigDraft(
-            protocol = ProxyProtocol.TROJAN,
-            address = "tr.example.com",
-            port = "443",
-            trojanPassword = "s3cret-password",
-            transport = TransportType.TCP,
-            security = SecurityType.TLS,
-            sni = "tr.example.com"
+            protocol = ProxyProtocol.TROJAN, address = "tr.example.com", port = "443",
+            trojanPassword = "s3cret-password", transport = TransportType.TCP,
+            security = SecurityType.TLS, sni = "tr.example.com"
         )
         val outbound = proxyOutbound(XrayConfigBuilder.buildFullConfig(draft))
         assertEquals("trojan", outbound["protocol"])
-        assertEquals(
-            "s3cret-password",
-            outbound.dig("settings", "servers", "0", "password")
-        )
+        assertEquals("s3cret-password", outbound.dig("settings", "servers", "0", "password"))
         assertEquals("tls", outbound.dig("streamSettings", "security"))
     }
 
     @Test
     fun fullStructureHasInboundsDnsRoutingAndTags() {
-        val json = XrayConfigBuilder.buildFullConfig(ProxyConfigDraft())
+        val json = XrayConfigBuilder.buildFullConfig(
+            ProxyConfigDraft(), XrayConfigBuilder.Options(enableTelegramTurbo = false)
+        )
         val root = parse(json)
-
         val inbounds = root["inbounds"] as List<Map<String, Any?>>
         assertEquals(2, inbounds.size)
         assertEquals("socks", inbounds[0]["protocol"])
@@ -141,13 +114,10 @@ class XrayConfigBuilderTest {
         assertEquals("http", inbounds[1]["protocol"])
         assertEquals(10809.0, (inbounds[1]["port"] as Number).toDouble(), 0.0)
         assertEquals(true, inbounds[0].dig("sniffing", "enabled"))
-
         val dnsServers = root.dig("dns", "servers") as List<*>
         assertTrue(dnsServers.any { it.toString().contains("dns-query") })
-
         val tags = (root["outbounds"] as List<Map<String, Any?>>).map { it["tag"] }.toSet()
         assertEquals(setOf("proxy", "direct", "block"), tags)
-
         val rules = root.dig("routing", "rules") as List<Map<String, Any?>>
         val privateRule = rules.firstOrNull { it["outboundTag"] == "direct" }
         assertTrue(privateRule != null)
@@ -166,5 +136,36 @@ class XrayConfigBuilderTest {
         assertTrue(result.isSuccess)
         val outbound = proxyOutbound(result.getOrThrow())
         assertEquals("reality", outbound.dig("streamSettings", "security"))
+    }
+
+    @Test
+    fun turboRoutesTelegramThroughDedicatedNonMuxedOutbound() {
+        val draft = ProxyConfigDraft(
+            protocol = ProxyProtocol.VLESS, address = "203.0.113.10", port = "443",
+            uuid = "11111111-2222-3333-4444-555555555555", transport = TransportType.WS,
+            wsPath = "/omega-ws", security = SecurityType.TLS, sni = "cdn.example.com",
+            muxEnabled = true, muxConcurrency = 8
+        )
+        val json = XrayConfigBuilder.buildFullConfig(draft, XrayConfigBuilder.Options(enableTelegramTurbo = true))
+        val root = parse(json)
+        val outbounds = root["outbounds"] as List<Map<String, Any?>>
+        assertTrue(outbounds.map { it["tag"] }.toSet().containsAll(setOf("proxy", "tg-turbo", "direct", "block")))
+        val tg = outbounds.first { it["tag"] == "tg-turbo" }
+        assertEquals("vless", tg["protocol"])
+        assertEquals(false, tg.dig("mux", "enabled"))
+        assertEquals(true, tg.dig("streamSettings", "sockopt", "tcpFastOpen"))
+        val rules = root.dig("routing", "rules") as List<Map<String, Any?>>
+        val tgRules = rules.filter { it["outboundTag"] == "tg-turbo" }
+        assertEquals(2, tgRules.size)
+        val ips = tgRules.first { it.containsKey("ip") }["ip"] as List<*>
+        assertTrue(ips.containsAll(TelegramDcRanges.IPV4_CIDRS))
+        assertTrue((tgRules.first { it.containsKey("domain") }["domain"] as List<*>).contains("geosite:telegram"))
+    }
+
+    @Test
+    fun withoutTurboThereIsNoTelegramOutbound() {
+        val root = parse(XrayConfigBuilder.buildFullConfig(ProxyConfigDraft(), XrayConfigBuilder.Options(enableTelegramTurbo = false)))
+        val tags = (root["outbounds"] as List<Map<String, Any?>>).map { it["tag"] }.toSet()
+        assertEquals(setOf("proxy", "direct", "block"), tags)
     }
 }
