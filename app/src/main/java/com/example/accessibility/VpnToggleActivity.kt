@@ -7,17 +7,13 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import com.example.MainActivity
 import com.example.vpn.VpnToggleCoordinator
 
 /**
- * Transparent trampoline used by the floating ball.
- *
- * - VPN already on  -> disconnects and finishes.
- * - VPN off + consent already granted -> starts the tunnel and finishes.
- * - VPN off + consent missing -> shows Android's system VPN consent dialog
- *   (only an Activity can do this); on approval it starts, on denial it exits.
- * - No node saved yet -> opens the main app so the user can sync/pull nodes first.
+ * Transparent trampoline used ONLY for the two cases a background service cannot do:
+ * Android's one-time VPN consent dialog, and a foreground-service start rejected by
+ * Android 12+ background limits. It never opens the main VPN page: in every path it
+ * either starts/stops the tunnel or shows a short Toast and finishes.
  */
 class VpnToggleActivity : ComponentActivity() {
 
@@ -41,15 +37,12 @@ class VpnToggleActivity : ComponentActivity() {
                 finish()
             }
             VpnToggleCoordinator.activeNode(this) == null -> {
+                // Never open the VPN page from the ball: just explain and disappear.
                 Toast.makeText(
                     this,
-                    "Open Omega Titan and Pull nodes first, then the ball can connect you",
+                    "Open Shiwa VPN once and save your Turbo config, then the ball works alone",
                     Toast.LENGTH_LONG
                 ).show()
-                startActivity(
-                    Intent(this, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                )
                 finish()
             }
             else -> {
@@ -72,7 +65,7 @@ class VpnToggleActivity : ComponentActivity() {
             VpnToggleCoordinator.StartResult.InvalidNode ->
                 Toast.makeText(
                     this,
-                    "Saved node has no valid VLESS/Trojan link. Open the app and Pull again",
+                    "Saved node has no valid VLESS/Trojan link. Open the app and save Turbo again",
                     Toast.LENGTH_LONG
                 ).show()
             is VpnToggleCoordinator.StartResult.Failed ->
