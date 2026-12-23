@@ -1,0 +1,39 @@
+# Render Blueprint - Omega Titan control plane (Go API + PostgreSQL)
+#
+# Deploy: Render Dashboard -> New -> Blueprint -> pick this repo (azhwan609/vpn) -> Apply.
+# This creates the Postgres database and the Docker web service from server/backend.
+#
+# After the deploy finishes:
+#   1) Open the omega-titan-control service -> Environment tab -> reveal ADMIN_API_TOKEN
+#      (Render generates it; it is never committed to git).
+#   2) In the Android app: Security & Panel API -> Control Plane Sync (Render):
+#      paste the service URL (https://omega-titan-control.onrender.com) + that token -> Save.
+#   3) Health should report OK, then Pull/Push nodes.
+#
+# NOTE: the VLESS/Xray data plane does NOT run on Render (no raw REALITY/TCP termination).
+# The Xray node runs on a Linux VPS - see server/xray/README.md.
+
+databases:
+  - name: omega-titan-db
+    databaseName: omega_titan
+    user: omega_titan
+    plan: free
+
+services:
+  - type: web
+    name: omega-titan-control
+    runtime: docker
+    plan: free
+    rootDir: server/backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: omega-titan-db
+          property: connectionString
+      - key: ADMIN_API_TOKEN
+        generateValue: true
+      - key: PORT
+        value: "8080"
