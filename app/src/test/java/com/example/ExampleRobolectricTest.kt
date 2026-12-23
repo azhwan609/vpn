@@ -26,7 +26,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+// Robolectric emulates SDK 35 in unit tests; the app itself still compiles/targets SDK 36.
+@Config(sdk = [35])
 class ExampleRobolectricTest {
 
   @Test
