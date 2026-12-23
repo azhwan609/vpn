@@ -1,0 +1,7 @@
+# Optional VLESS + WS + TLS front for the Xray WS inbound (docker compose profile "ws").
+# 1) Point cdn.example.com DNS (A record) at this VPS.
+# 2) Replace cdn.example.com below with your real domain (must match __WS_HOST__).
+# 3) Start with: docker compose -f docker-compose.xray.yml --profile ws up -d
+cdn.example.com:8443 {
+	reverse_proxy /omega-ws xray:10000
+}
