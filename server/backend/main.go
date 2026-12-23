@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS omega_nodes (
 	if _, err := db.Exec(ddl); err != nil {
 		return err
 	}
-	_, err = db.Exec(`ALTER TABLE omega_nodes ADD COLUMN IF NOT EXISTS share_uri TEXT NOT NULL DEFAULT ''`)
+	_, err := db.Exec(`ALTER TABLE omega_nodes ADD COLUMN IF NOT EXISTS share_uri TEXT NOT NULL DEFAULT ''`)
 	return err
 }
 

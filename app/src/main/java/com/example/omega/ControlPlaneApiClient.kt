@@ -31,10 +31,10 @@ data class ControlPlaneNodeDto(
 )
 
 @JsonClass(generateAdapter = true)
-private data class EgressDto(@param:Json(name = "egress_ip") val ip: String = "")
+internal data class EgressDto(@param:Json(name = "egress_ip") val ip: String = "")
 
 @JsonClass(generateAdapter = true)
-private data class NodesResponseDto(
+internal data class NodesResponseDto(
     @param:Json(name = "nodes") val nodes: List<ControlPlaneNodeDto> = emptyList()
 )
 
