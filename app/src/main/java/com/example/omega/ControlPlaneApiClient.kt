@@ -23,6 +23,7 @@ data class ControlPlaneNodeDto(
     @param:Json(name = "host") val host: String = "",
     @param:Json(name = "port") val port: Int = 0,
     @param:Json(name = "protocol") val protocol: String = "",
+    @param:Json(name = "share_uri") val shareUri: String = "",
     @param:Json(name = "expected_static_ip") val expectedStaticIp: String = "",
     @param:Json(name = "provider_name") val providerName: String = "",
     @param:Json(name = "static_verified_by_provider") val staticVerifiedByProvider: Boolean = false,
@@ -151,6 +152,7 @@ class ControlPlaneApiClient(
         city = dto.city,
         host = dto.host,
         port = dto.port,
+        shareUri = dto.shareUri,
         expectedStaticIp = dto.expectedStaticIp,
         providerName = dto.providerName,
         staticVerifiedByProvider = dto.staticVerifiedByProvider
@@ -164,6 +166,7 @@ class ControlPlaneApiClient(
         host = node.host,
         port = node.port,
         protocol = node.vpnProtocol.lowercase(),
+        shareUri = node.shareUri,
         expectedStaticIp = node.expectedStaticIp,
         providerName = node.providerName,
         staticVerifiedByProvider = node.staticVerifiedByProvider

@@ -37,3 +37,17 @@ services:
         generateValue: true
       - key: PORT
         value: "8080"
+
+  - type: web
+    name: omega-ws-core
+    runtime: docker
+    plan: free
+    rootDir: server/ws-core
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: CORE_MASTER
+        generateValue: true
+      - key: WS_ADMIN_TOKEN
+        generateValue: true

@@ -22,6 +22,7 @@ type ServerNode struct {
 	Host                     string `json:"host"`
 	Port                     int    `json:"port"`
 	Protocol                 string `json:"protocol"`
+	ShareURI                 string `json:"share_uri"`
 	ExpectedStaticIP         string `json:"expected_static_ip"`
 	ProviderName             string `json:"provider_name"`
 	StaticVerifiedByProvider bool   `json:"static_verified_by_provider"`
@@ -91,12 +92,16 @@ CREATE TABLE IF NOT EXISTS omega_nodes (
     host TEXT NOT NULL,
     port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
     protocol TEXT NOT NULL,
+    share_uri TEXT NOT NULL DEFAULT '',
     expected_static_ip TEXT NOT NULL DEFAULT '',
     provider_name TEXT NOT NULL DEFAULT '',
     static_verified_by_provider BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );`
-	_, err := db.Exec(ddl)
+	if _, err := db.Exec(ddl); err != nil {
+		return err
+	}
+	_, err = db.Exec(`ALTER TABLE omega_nodes ADD COLUMN IF NOT EXISTS share_uri TEXT NOT NULL DEFAULT ''`)
 	return err
 }
 
@@ -122,7 +127,7 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `
-SELECT id, name, country_code, city, host, port, protocol, expected_static_ip, provider_name, static_verified_by_provider, created_at
+SELECT id, name, country_code, city, host, port, protocol, share_uri, expected_static_ip, provider_name, static_verified_by_provider, created_at
 FROM omega_nodes
 ORDER BY created_at DESC`)
 	if err != nil {
@@ -135,7 +140,7 @@ ORDER BY created_at DESC`)
 	for rows.Next() {
 		var n ServerNode
 		var created time.Time
-		if err := rows.Scan(&n.ID, &n.Name, &n.CountryCode, &n.City, &n.Host, &n.Port, &n.Protocol, &n.ExpectedStaticIP, &n.ProviderName, &n.StaticVerifiedByProvider, &created); err != nil {
+		if err := rows.Scan(&n.ID, &n.Name, &n.CountryCode, &n.City, &n.Host, &n.Port, &n.Protocol, &n.ShareURI, &n.ExpectedStaticIP, &n.ProviderName, &n.StaticVerifiedByProvider, &created); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "scan_failed"})
 			return
 		}
@@ -159,8 +164,8 @@ func (a *App) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, err := a.db.ExecContext(r.Context(), `
-INSERT INTO omega_nodes (id, name, country_code, city, host, port, protocol, expected_static_ip, provider_name, static_verified_by_provider)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+INSERT INTO omega_nodes (id, name, country_code, city, host, port, protocol, share_uri, expected_static_ip, provider_name, static_verified_by_provider)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   country_code = EXCLUDED.country_code,
@@ -168,11 +173,12 @@ ON CONFLICT (id) DO UPDATE SET
   host = EXCLUDED.host,
   port = EXCLUDED.port,
   protocol = EXCLUDED.protocol,
+  share_uri = EXCLUDED.share_uri,
   expected_static_ip = EXCLUDED.expected_static_ip,
   provider_name = EXCLUDED.provider_name,
   static_verified_by_provider = EXCLUDED.static_verified_by_provider`,
 		in.ID, in.Name, strings.ToUpper(in.CountryCode), in.City, in.Host, in.Port,
-		in.Protocol, in.ExpectedStaticIP, in.ProviderName, in.StaticVerifiedByProvider,
+		in.Protocol, in.ShareURI, in.ExpectedStaticIP, in.ProviderName, in.StaticVerifiedByProvider,
 	)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "save_failed"})
@@ -229,6 +235,12 @@ func validateNode(n *ServerNode) error {
 	}
 	if n.Port < 1 || n.Port > 65535 {
 		return errors.New("port must be between 1 and 65535")
+	}
+	if len(n.ShareURI) > 4096 {
+		return errors.New("share_uri is too long")
+	}
+	if n.ShareURI != "" && !strings.HasPrefix(n.ShareURI, "vless://") && !strings.HasPrefix(n.ShareURI, "trojan://") {
+		return errors.New("share_uri must be a vless:// or trojan:// URI")
 	}
 	if len(n.CountryCode) == 0 || len(n.CountryCode) > 4 {
 		return errors.New("country_code is required")

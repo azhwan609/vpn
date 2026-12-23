@@ -720,9 +720,16 @@ Format the response clearly with:
             var tunnelOk = false
             if (mode == OperatingMode.VPN_ONLY || mode == OperatingMode.VPN_PROXY_CHAIN) {
                 _connectionState.value = OmegaConnectionState.Connecting("Establishing TUN interface…")
+                val nodeDraft = node.shareUri.takeIf { it.isNotBlank() }?.let { uri ->
+                    ProxyConfigEngine.parseShareUri(uri).getOrNull()
+                }
+                if (nodeDraft != null) {
+                    _proxyConfigDraft.value = nodeDraft
+                }
+                val effectiveDraft = nodeDraft ?: _proxyConfigDraft.value
                 val xrayJson = runCatching {
                     XrayConfigBuilder.buildFullConfig(
-                        draft = _proxyConfigDraft.value,
+                        draft = effectiveDraft,
                         options = XrayConfigBuilder.Options(
                             dnsServer = sec.dnsServer.ifBlank { "1.1.1.1" },
                             blockIpv6 = sec.ipv6LeakProtection
