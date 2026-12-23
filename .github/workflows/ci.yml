@@ -20,8 +20,10 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android SDK 36
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: sdkmanager "platforms;android-36.1" "platforms;android-36" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - name: Compile Kotlin + run unit tests
         run: ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --stacktrace
@@ -49,7 +51,7 @@ jobs:
       - name: Download Xray-core v25.3.6
         run: |
           curl -fsSL -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/download/v25.3.6/Xray-linux-64.zip
-          unzip -o -q /tmp/xray.zip -d /tmp xray
+          unzip -o -q /tmp/xray.zip -d /tmp
           chmod +x /tmp/xray
           /tmp/xray version
       - name: Validate production Xray template
