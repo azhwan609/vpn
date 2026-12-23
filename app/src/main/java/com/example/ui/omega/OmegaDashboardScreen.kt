@@ -1,6 +1,11 @@
 package com.example.ui.omega
 
 import android.widget.Toast
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Accessibility
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Radar
@@ -39,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -69,13 +76,10 @@ import kotlinx.coroutines.delay
 
 /**
  * THE single Turbo page (the preserved reference screenshot, de-cluttered).
- * Kept: globe + session clock, Standby/Connected status, Download / Upload / Ping,
- * the big power button, and the Location card. Removed: drawer, bottom nav, search,
- * profiles, share panel, AI/Threads and every other section.
- * One power tap starts the deadly combo:
- *  - Layer 1 (MyIPHide-like): encrypted VLESS/Trojan egress for all traffic (Xray TUN).
- *  - Layer 2 (MTProxy): Telegram DC traffic on a dedicated non-muxed "tg-turbo" outbound,
- *    and the user's MTProxy (activated natively in Telegram) carried inside this tunnel.
+ * Kept: globe + session clock with the slowly pulsing brand, Standby/Connected status,
+ * Download / Upload / Ping, the big power button, the Location card, and a one-line
+ * Floating Ball entry (the only way Android allows enabling an accessibility service
+ * is from system Settings, so this row deep-links there). Nothing else.
  */
 @Composable
 fun OmegaDashboardScreen(
@@ -89,6 +93,8 @@ fun OmegaDashboardScreen(
     onRunProbe: () -> Unit,
     onApplyTurboSetup: (vpnUri: String, mtProxyLink: String) -> Result<Unit>,
     onActivateMtProxy: () -> Unit,
+    floatingBallEnabled: Boolean,
+    onOpenFloatingBallSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -126,6 +132,8 @@ fun OmegaDashboardScreen(
                 modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 24.dp, start = 16.dp, end = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                ShiwaPulseBrand()
+                Spacer(Modifier.height(4.dp))
                 Text(formatDurationClock(elapsedSeconds), color = OmegaTextPrimary, fontFamily = SpaceGroteskFamily, fontWeight = FontWeight.Bold, fontSize = 40.sp, maxLines = 1)
                 Spacer(Modifier.height(8.dp))
                 Text(if (isConnected) "Connected Time" else statusText, color = if (isConnected) OmegaSuccess else OmegaTextSecondary, fontFamily = PlusJakartaSansFamily, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
@@ -175,6 +183,19 @@ fun OmegaDashboardScreen(
                 Icon(Icons.Rounded.Settings, contentDescription = "Turbo setup", tint = OmegaTextSecondary)
             }
         }
+        OmegaGlassCard(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth().clickable { onOpenFloatingBallSettings() }.testTag("floating_ball_settings")) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Accessibility, contentDescription = "Floating ball", tint = OmegaLavenderGlow, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Floating Ball", color = OmegaTextPrimary, fontFamily = PlusJakartaSansFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                }
+                Text(
+                    if (floatingBallEnabled) "On - tap ball = VPN on/off" else "Tap to enable in Accessibility",
+                    color = if (floatingBallEnabled) OmegaSuccess else OmegaLavenderGlow, fontSize = 10.5.sp, maxLines = 1
+                )
+            }
+        }
         Text("Web \u2192 encrypted VPN \u00b7 Telegram \u2192 Turbo route + MTProxy in Telegram", color = OmegaTextMuted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
     if (showSetup) {
@@ -190,6 +211,36 @@ fun OmegaDashboardScreen(
             }
         )
     }
+}
+
+/**
+ * Brand exactly as specified, in the spot the red arrow marked at the top of the
+ * VPN page (inside the globe hero, above the clock): a slow, gentle pulse.
+ */
+@Composable
+private fun ShiwaPulseBrand(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "shiwa_pulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.45f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 2400), repeatMode = RepeatMode.Reverse),
+        label = "shiwa_alpha"
+    )
+    val pulseScale by transition.animateFloat(
+        initialValue = 0.96f, targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 2400), repeatMode = RepeatMode.Reverse),
+        label = "shiwa_scale"
+    )
+    Text(
+        text = "ѕнιwα vpɴ proхy",
+        color = OmegaLavenderGlow,
+        fontSize = 19.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.5.sp,
+        maxLines = 1,
+        modifier = modifier
+            .graphicsLayer { alpha = pulseAlpha; scaleX = pulseScale; scaleY = pulseScale }
+            .testTag("shiwa_pulse_brand")
+    )
 }
 
 @Composable
