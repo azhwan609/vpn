@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-debug-apk:
@@ -39,3 +39,13 @@ jobs:
           path: dist/OmegaTitan.apk
           if-no-files-found: error
           retention-days: 30
+      - name: Publish direct-download GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0-ball"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/OmegaTitan.apk --clobber
+          else
+            gh release create "$TAG" dist/OmegaTitan.apk --title "Omega Titan v1.0.0 - Floating Ball" --notes "Installable OmegaTitan.apk. Install, open once and Pull nodes, then enable Settings > Accessibility > Installed apps > Omega Titan to get the floating VPN ball. Tap the ball to connect or disconnect."
+          fi
