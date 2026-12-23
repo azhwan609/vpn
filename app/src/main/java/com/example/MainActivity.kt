@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -19,15 +20,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.MtProxyLink
+import com.example.data.ProxyConfigEngine
 import com.example.omega.OmegaConnectionState
+import com.example.omega.OmegaServerNode
 import com.example.omega.OperatingMode
 import com.example.ui.omega.OmegaAmbientBackground
 import com.example.ui.omega.OmegaDashboardScreen
@@ -43,23 +50,32 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Single-page Turbo app. There is deliberately no drawer, no bottom navigation and no
- * second screen: the preserved dashboard is the whole app. Server/MTProxy setup lives in
- * a dialog on that same page.
+ * Single-page Turbo app. No drawer, no bottom navigation, no second screen:
+ * the preserved dashboard is the whole app. Setup lives in a dialog on that page.
+ * Turbo state is kept here (not in the legacy ViewModel) so the proven connection
+ * engine in ShiwaViewModel / OmegaVpnService stays untouched.
  */
 @Composable
 fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("shiwa_prefs", Context.MODE_PRIVATE) }
+    var mtProxyLink by remember { mutableStateOf(prefs.getString("turbo_mtproxy_link", "") ?: "") }
+    var mtActivatedFp by remember { mutableStateOf(prefs.getString("turbo_mtproxy_activated_fp", "") ?: "") }
+    val mtCfg = remember(mtProxyLink) { MtProxyLink.parse(mtProxyLink).getOrNull() }
+    val mtActivationPending = mtCfg != null && mtActivatedFp != mtCfg.fingerprint()
+
     val operatingMode by viewModel.operatingMode.collectAsStateWithLifecycle()
     val serverNodes by viewModel.serverNodes.collectAsStateWithLifecycle()
     val activeNodeId by viewModel.activeNodeId.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
-    val mtProxyLink by viewModel.mtProxyLink.collectAsStateWithLifecycle()
-    val mtProxyActivationPending by viewModel.mtProxyActivationPending.collectAsStateWithLifecycle()
     val activeNode = remember(serverNodes, activeNodeId) {
         serverNodes.firstOrNull { it.id == activeNodeId } ?: serverNodes.firstOrNull()
     }
+
+    // The only mode of this app is the Turbo combo (legacy enum value VPN_PROXY_CHAIN).
+    LaunchedEffect(Unit) { viewModel.setOperatingMode(OperatingMode.VPN_PROXY_CHAIN) }
+
     val vpnPrepareLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -67,13 +83,9 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
         else Toast.makeText(context, "VPN permission denied", Toast.LENGTH_SHORT).show()
     }
     val launchVpnFlow: () -> Unit = {
-        if (operatingMode == OperatingMode.PROXY_ONLY) {
-            viewModel.startVerifiedConnection(context)
-        } else {
-            val prepareIntent = VpnService.prepare(context)
-            if (prepareIntent != null) vpnPrepareLauncher.launch(prepareIntent)
-            else viewModel.startVerifiedConnection(context)
-        }
+        val prepareIntent = VpnService.prepare(context)
+        if (prepareIntent != null) vpnPrepareLauncher.launch(prepareIntent)
+        else viewModel.startVerifiedConnection(context)
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -88,8 +100,7 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
             is OmegaConnectionState.Failed -> {
                 if (activeNode == null) {
                     Toast.makeText(context, "Setup Turbo first: tap Location and paste your VPN config", Toast.LENGTH_LONG).show()
-                } else if (operatingMode != OperatingMode.PROXY_ONLY &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -97,22 +108,41 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
             }
         }
     }
+    val onApplyTurboSetup: (String, String) -> Result<Unit> = { vpnUri, mtRaw ->
+        runCatching {
+            if (vpnUri.isNotBlank()) {
+                val draft = ProxyConfigEngine.parseShareUri(vpnUri.trim()).getOrThrow()
+                viewModel.importProxyUri(vpnUri.trim())
+                viewModel.addServerNode(
+                    OmegaServerNode(
+                        name = draft.remark.ifBlank { "Turbo Node" },
+                        countryCode = "XX", city = "", host = draft.address,
+                        port = draft.port.toIntOrNull() ?: 443,
+                        vpnProtocol = draft.protocol.name, shareUri = vpnUri.trim()
+                    )
+                )
+            }
+            if (mtRaw.isNotBlank()) {
+                val cfg = MtProxyLink.parse(mtRaw.trim()).getOrThrow()
+                prefs.edit().putString("turbo_mtproxy_link", cfg.toTelegramDeepLink()).apply()
+                mtProxyLink = cfg.toTelegramDeepLink()
+            }
+            viewModel.setOperatingMode(OperatingMode.VPN_PROXY_CHAIN)
+        }
+    }
     val onActivateMtProxy: () -> Unit = {
-        val cfg = viewModel.parsedMtProxy()
-        if (cfg == null) {
+        if (mtCfg == null) {
             Toast.makeText(context, "Set a valid MTProxy link first (tap Location)", Toast.LENGTH_SHORT).show()
         } else {
             runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cfg.toTelegramDeepLink())).apply { setPackage("org.telegram.messenger") }
-                context.startActivity(intent)
-                viewModel.markMtProxyActivated()
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mtCfg.toTelegramDeepLink())).apply { setPackage("org.telegram.messenger") })
+            }.recoverCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mtCfg.toTelegramDeepLink())))
+            }.onSuccess {
+                prefs.edit().putString("turbo_mtproxy_activated_fp", mtCfg.fingerprint()).apply()
+                mtActivatedFp = mtCfg.fingerprint()
             }.onFailure {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cfg.toTelegramDeepLink())))
-                    viewModel.markMtProxyActivated()
-                }.onFailure {
-                    Toast.makeText(context, "Telegram not found: open ${cfg.toTelegramDeepLink()}", Toast.LENGTH_LONG).show()
-                }
+                Toast.makeText(context, "Telegram not found: open ${mtCfg.toTelegramDeepLink()}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -125,10 +155,10 @@ fun ShiwaApp(viewModel: ShiwaViewModel = viewModel()) {
                     activeNode = activeNode,
                     telemetry = telemetry,
                     mtProxyLink = mtProxyLink,
-                    mtProxyActivationPending = mtProxyActivationPending,
+                    mtProxyActivationPending = mtActivationPending,
                     onPowerToggle = onPowerToggle,
                     onRunProbe = { viewModel.probeNode(activeNode) },
-                    onApplyTurboSetup = { vpnUri, mtLink -> viewModel.applyTurboSetup(vpnUri, mtLink) },
+                    onApplyTurboSetup = onApplyTurboSetup,
                     onActivateMtProxy = onActivateMtProxy,
                     modifier = Modifier.fillMaxSize()
                 )
