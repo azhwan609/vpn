@@ -13,6 +13,17 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.OsConstants
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URL
 import com.example.MainActivity
 import com.example.R
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,8 +46,11 @@ data class VpnRuntimeStatus(
  * applies per-app routing without QUERY_ALL_PACKAGES, monitors Wi-Fi/Mobile transitions,
  * and prevents routing loops by disallowing this app's own upstream sockets.
  *
- * NOTE: Full WireGuard / OpenVPN userspace packet encapsulation requires bundling the
- * respective verified native transport binary (not downloaded dynamically at runtime).
+ * Packet forwarding is provided by the bundled Xray-core (libv2ray / AndroidLibXrayLite,
+ * statically bundled in app/libs - never downloaded at runtime). When a full Xray JSON
+ * config is supplied via EXTRA_XRAY_CONFIG_JSON, the TUN fd is handed to Xray and the
+ * tunnel is only reported active after a real egress probe through the local SOCKS
+ * inbound succeeds (optionally pinned to EXTRA_EXPECTED_EGRESS_IP).
  */
 class OmegaVpnService : VpnService() {
 
@@ -50,6 +64,8 @@ class OmegaVpnService : VpnService() {
         const val EXTRA_KILL_SWITCH = "extra_kill_switch"
         const val EXTRA_PER_APP_LIST = "extra_per_app_list"
         const val EXTRA_INCLUDE_ONLY = "extra_include_only"
+        const val EXTRA_XRAY_CONFIG_JSON = "extra_xray_config_json"
+        const val EXTRA_EXPECTED_EGRESS_IP = "extra_expected_egress_ip"
 
         private const val CHANNEL_ID = "omega_titan_vpn_channel"
         private const val NOTIFICATION_ID = 7101
@@ -64,6 +80,8 @@ class OmegaVpnService : VpnService() {
     private var tunnelInterface: ParcelFileDescriptor? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var xrayController: XrayCoreController? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -79,6 +97,8 @@ class OmegaVpnService : VpnService() {
                 val killSwitch = intent?.getBooleanExtra(EXTRA_KILL_SWITCH, true) ?: true
                 val perAppRaw = intent?.getStringExtra(EXTRA_PER_APP_LIST).orEmpty()
                 val includeOnly = intent?.getBooleanExtra(EXTRA_INCLUDE_ONLY, false) ?: false
+                val xrayConfigJson = intent?.getStringExtra(EXTRA_XRAY_CONFIG_JSON).orEmpty()
+                val expectedEgressIp = intent?.getStringExtra(EXTRA_EXPECTED_EGRESS_IP).orEmpty()
 
                 val notification = buildNotification(serverName)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -90,7 +110,7 @@ class OmegaVpnService : VpnService() {
                 } else {
                     startForeground(NOTIFICATION_ID, notification)
                 }
-                establishTunnel(serverName, dns, blockIpv6, killSwitch, perAppRaw, includeOnly)
+                establishTunnel(serverName, dns, blockIpv6, killSwitch, perAppRaw, includeOnly, xrayConfigJson, expectedEgressIp)
                 registerNetworkObserver()
             }
         }
@@ -103,7 +123,9 @@ class OmegaVpnService : VpnService() {
         blockIpv6: Boolean,
         killSwitch: Boolean,
         perAppRaw: String,
-        includeOnly: Boolean
+        includeOnly: Boolean,
+        xrayConfigJson: String,
+        expectedEgressIp: String
     ) {
         try {
             tunnelInterface?.close()
@@ -151,15 +173,28 @@ class OmegaVpnService : VpnService() {
                 return
             }
 
-            _runtimeStatus.value = VpnRuntimeStatus(
-                isTunnelActive = true,
-                activeInterfaceLabel = "tun0 · $serverName",
-                activeDns = validDns,
-                ipv6Blocked = blockIpv6,
-                killSwitchBlocking = killSwitch,
-                lastNetworkEvent = "TUN interface established",
-                error = null
-            )
+            if (xrayConfigJson.isBlank()) {
+                _runtimeStatus.value = VpnRuntimeStatus(
+                    isTunnelActive = true,
+                    activeInterfaceLabel = "tun0 · $serverName",
+                    activeDns = validDns,
+                    ipv6Blocked = blockIpv6,
+                    killSwitchBlocking = killSwitch,
+                    lastNetworkEvent = "TUN interface established (no Xray config supplied)",
+                    error = null
+                )
+            } else {
+                _runtimeStatus.value = VpnRuntimeStatus(
+                    isTunnelActive = false,
+                    activeInterfaceLabel = "tun0 · $serverName",
+                    activeDns = validDns,
+                    ipv6Blocked = blockIpv6,
+                    killSwitchBlocking = killSwitch,
+                    lastNetworkEvent = "Starting Xray core...",
+                    error = null
+                )
+                startXrayCore(xrayConfigJson, expectedEgressIp, serverName, validDns, blockIpv6, killSwitch)
+            }
         } catch (e: Exception) {
             _runtimeStatus.value = VpnRuntimeStatus(
                 isTunnelActive = false,
@@ -201,6 +236,8 @@ class OmegaVpnService : VpnService() {
             runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
         }
         networkCallback = null
+        runCatching { xrayController?.stop() }
+        xrayController = null
         runCatching { tunnelInterface?.close() }
         tunnelInterface = null
         _runtimeStatus.value = VpnRuntimeStatus(
@@ -218,7 +255,113 @@ class OmegaVpnService : VpnService() {
 
     override fun onDestroy() {
         tearDownTunnel("Service stopped")
+        serviceScope.cancel()
         super.onDestroy()
+    }
+
+
+    private fun startXrayCore(
+        configJson: String,
+        expectedEgressIp: String,
+        serverName: String,
+        dnsServer: String,
+        blockIpv6: Boolean,
+        killSwitch: Boolean
+    ) {
+        val tunFd = tunnelInterface?.fd
+        if (tunFd == null || tunFd < 0) {
+            _runtimeStatus.value = _runtimeStatus.value.copy(
+                isTunnelActive = false,
+                error = "TUN file descriptor unavailable for Xray core"
+            )
+            stopSelf()
+            return
+        }
+        serviceScope.launch {
+            val controller = XrayCoreController()
+            controller.uidProvider = { network, srcIp, srcPort, destIp, destPort ->
+                resolveConnectionOwnerUid(network, srcIp, srcPort, destIp, destPort)
+            }
+            xrayController = controller
+            try {
+                controller.start(this@OmegaVpnService, configJson, tunFd)
+            } catch (e: Exception) {
+                tearDownTunnel("Xray core start failed")
+                _runtimeStatus.value = _runtimeStatus.value.copy(
+                    error = "Xray core failed to start: ${e.message ?: "unknown error"}"
+                )
+                stopSelf()
+                return@launch
+            }
+
+            val egressIp = probeEgressIp()
+            if (egressIp == null) {
+                tearDownTunnel("Egress probe failed")
+                _runtimeStatus.value = _runtimeStatus.value.copy(
+                    error = "Xray core started but the egress probe failed (server unreachable or credentials invalid)."
+                )
+                stopSelf()
+                return@launch
+            }
+            if (expectedEgressIp.isNotBlank() && !egressIp.equals(expectedEgressIp.trim(), ignoreCase = true)) {
+                tearDownTunnel("Egress IP mismatch")
+                _runtimeStatus.value = _runtimeStatus.value.copy(
+                    error = "Egress IP mismatch: got $egressIp, expected $expectedEgressIp"
+                )
+                stopSelf()
+                return@launch
+            }
+
+            _runtimeStatus.value = VpnRuntimeStatus(
+                isTunnelActive = true,
+                activeInterfaceLabel = "tun0 · $serverName · Xray · egress $egressIp",
+                activeDns = dnsServer,
+                ipv6Blocked = blockIpv6,
+                killSwitchBlocking = killSwitch,
+                lastNetworkEvent = "Xray core running, egress verified ($egressIp)",
+                error = null
+            )
+        }
+    }
+
+    /** Real egress probe through the Xray SOCKS inbound (127.0.0.1:10808). */
+    private fun probeEgressIp(): String? {
+        repeat(4) { attempt ->
+            val ip = runCatching {
+                val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 10808))
+                val conn = URL("https://api.ipify.org?format=json").openConnection(proxy) as HttpURLConnection
+                conn.connectTimeout = 6_000
+                conn.readTimeout = 6_000
+                conn.setRequestProperty("User-Agent", "OmegaTitan/1.0")
+                conn.inputStream.bufferedReader().use { reader ->
+                    JSONObject(reader.readText()).optString("ip").ifBlank { null }
+                }
+            }.getOrNull()
+            if (!ip.isNullOrBlank()) return ip
+            if (attempt < 3) Thread.sleep(1_200)
+        }
+        return null
+    }
+
+    private fun resolveConnectionOwnerUid(
+        network: String?,
+        srcIp: String?,
+        srcPort: Long,
+        destIp: String?,
+        destPort: Long
+    ): Long {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1L
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return -1L
+        return runCatching {
+            val protocol = if (network?.contains("udp", ignoreCase = true) == true) {
+                OsConstants.IPPROTO_UDP
+            } else {
+                OsConstants.IPPROTO_TCP
+            }
+            val local = InetSocketAddress(srcIp, srcPort.toInt())
+            val remote = InetSocketAddress(destIp, destPort.toInt())
+            cm.getConnectionOwnerUid(protocol, local, remote).toLong()
+        }.getOrDefault(-1L)
     }
 
     private fun buildNotification(serverName: String): Notification {
