@@ -10,7 +10,9 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.TextView
+import android.widget.Toast
 import com.example.vpn.OmegaVpnService
+import com.example.vpn.VpnToggleCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,16 +22,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Accessibility service whose only job is the floating Omega VPN ball.
- *
- * Legitimate accessibility purpose: it gives users who rely on accessibility
- * features a single, always-reachable, large one-tap target to connect or
- * disconnect the VPN without hunting through the app. It does not read screen
- * content (canRetrieveWindowContent=false), does not perform gestures into
- * other apps, and only draws its own ball with TYPE_ACCESSIBILITY_OVERLAY,
- * so no separate "display over other apps" permission is needed.
- *
- * Enable it in: Settings > Accessibility > Installed apps > Omega Titan.
- * As soon as it is enabled, the ball appears; tap = toggle VPN.
+ * Enable it in: Settings > Accessibility > Installed apps > Omega VPN floating ball.
+ * As soon as it is enabled, the ball appears; tap = toggle VPN, in place.
  */
 class OmegaAccessibilityService : AccessibilityService() {
 
@@ -44,9 +38,7 @@ class OmegaAccessibilityService : AccessibilityService() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         serviceScope = scope
         scope.launch {
-            OmegaVpnService.runtimeStatus.collect { status ->
-                updateBubble(status.isTunnelActive)
-            }
+            OmegaVpnService.runtimeStatus.collect { status -> updateBubble(status.isTunnelActive) }
         }
     }
 
@@ -54,9 +46,7 @@ class OmegaAccessibilityService : AccessibilityService() {
         // Intentionally empty: this service never inspects other apps' content.
     }
 
-    override fun onInterrupt() {
-        // No feedback is generated, so there is nothing to interrupt.
-    }
+    override fun onInterrupt() {}
 
     override fun onDestroy() {
         serviceScope?.cancel()
@@ -72,7 +62,6 @@ class OmegaAccessibilityService : AccessibilityService() {
         if (bubbleView != null) return
         val wm = getSystemService(WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
-
         val bubble = TextView(this).apply {
             text = "VPN"
             textSize = 12f
@@ -82,12 +71,10 @@ class OmegaAccessibilityService : AccessibilityService() {
             isClickable = true
             isFocusable = false
             background = bubbleBackground(active = false)
-            setOnClickListener { openToggle() }
+            setOnClickListener { toggleVpnDirect() }
         }
-
         val params = WindowManager.LayoutParams(
-            dp(58),
-            dp(58),
+            dp(58), dp(58),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -97,7 +84,6 @@ class OmegaAccessibilityService : AccessibilityService() {
             y = dp(180)
         }
         bubbleParams = params
-
         var downRawX = 0f
         var downRawY = 0f
         var startX = 0
@@ -106,32 +92,22 @@ class OmegaAccessibilityService : AccessibilityService() {
         bubble.setOnTouchListener { view, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    startX = params.x
-                    startY = params.y
-                    dragged = false
-                    true
+                    downRawX = event.rawX; downRawY = event.rawY
+                    startX = params.x; startY = params.y; dragged = false; true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - downRawX).toInt()
                     val dy = (event.rawY - downRawY).toInt()
                     if (kotlin.math.abs(dx) > dp(6) || kotlin.math.abs(dy) > dp(6)) dragged = true
-                    params.x = startX + dx
-                    params.y = startY + dy
+                    params.x = startX + dx; params.y = startY + dy
                     runCatching { wm.updateViewLayout(view, params) }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!dragged) view.performClick()
-                    true
-                }
+                MotionEvent.ACTION_UP -> { if (!dragged) view.performClick(); true }
                 else -> false
             }
         }
-
-        runCatching { wm.addView(bubble, params) }
-            .onSuccess { bubbleView = bubble }
+        runCatching { wm.addView(bubble, params) }.onSuccess { bubbleView = bubble }
     }
 
     private fun updateBubble(active: Boolean) {
@@ -147,6 +123,36 @@ class OmegaAccessibilityService : AccessibilityService() {
             setColor(if (active) Color.rgb(22, 163, 74) else Color.rgb(124, 58, 237))
             setStroke(dp(2), Color.argb(220, 255, 255, 255))
         }
+
+    /**
+     * The ball itself is the switch: tap = VPN on, tap again = VPN off, in place.
+     * It never opens the VPN page and never shows the old dashboard/panel.
+     * Only two unavoidable exceptions use the invisible trampoline activity:
+     * (1) Android's one-time VPN consent dialog (only an Activity may show it), and
+     * (2) a foreground-service start rejected by Android 12+ background limits,
+     * where the trampoline retries and finishes immediately without opening the app.
+     */
+    private fun toggleVpnDirect() {
+        when {
+            VpnToggleCoordinator.isTunnelActive() -> {
+                VpnToggleCoordinator.stop(this)
+                Toast.makeText(this, "VPN off", Toast.LENGTH_SHORT).show()
+            }
+            VpnToggleCoordinator.activeNode(this) == null -> {
+                Toast.makeText(this, "Open Shiwa VPN once and save your Turbo config, then the ball works alone", Toast.LENGTH_LONG).show()
+            }
+            VpnToggleCoordinator.needsVpnPermission(this) -> openToggle()
+            else -> when (val result = VpnToggleCoordinator.start(this)) {
+                is VpnToggleCoordinator.StartResult.Started ->
+                    Toast.makeText(this, "VPN on: ${result.nodeName}", Toast.LENGTH_SHORT).show()
+                VpnToggleCoordinator.StartResult.NoNode ->
+                    Toast.makeText(this, "No VPN node saved yet", Toast.LENGTH_SHORT).show()
+                VpnToggleCoordinator.StartResult.InvalidNode ->
+                    Toast.makeText(this, "Saved node is invalid. Open Shiwa VPN and save Turbo again", Toast.LENGTH_LONG).show()
+                is VpnToggleCoordinator.StartResult.Failed -> openToggle()
+            }
+        }
+    }
 
     private fun openToggle() {
         runCatching {
