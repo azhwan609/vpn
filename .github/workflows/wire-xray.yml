@@ -1,0 +1,24 @@
+name: wire-xray
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply Xray wiring patches
+        run: python3 scripts/wire_xray.py
+      - name: Commit wiring
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/build.gradle.kts app/src/main/java/com/example/omega/ControlPlaneApiClient.kt app/src/main/java/com/example/ui/omega/ControlPlaneSyncCard.kt app/src/main/java/com/example/viewmodel/ShiwaViewModel.kt app/src/main/java/com/example/ui/omega/OmegaValidationScreen.kt app/src/main/java/com/example/MainActivity.kt
+          git diff --cached --quiet && echo "no changes" || git commit -m "feat(android): wire Xray config hand-off, ABI filters and control-plane sync UI"
+          git push
