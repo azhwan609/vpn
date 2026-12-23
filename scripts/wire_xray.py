@@ -42,8 +42,8 @@ patch("app/src/main/java/com/example/ui/omega/ControlPlaneSyncCard.kt", [
                         status = "Credentials saved to vault"
                     }'''),
 ], replace_all=[
-    ("client.saveCredentials(baseUrl, token)",
-     "if (token.isNotBlank()) client.saveCredentials(baseUrl, token) else client.saveBaseUrl(baseUrl)", 3),
+    ("\n                        client.saveCredentials(baseUrl, token)",
+     "\n                        if (token.isNotBlank()) client.saveCredentials(baseUrl, token) else client.saveBaseUrl(baseUrl)", 3),
 ])
 
 # 4) ShiwaViewModel: pass full Xray config + expected IP to the service; node import for sync
@@ -113,6 +113,24 @@ patch("app/src/main/java/com/example/MainActivity.kt", [
                                             onImportControlPlaneNodes = { nodes ->
                                                 viewModel.importControlPlaneNodes(nodes)
                                             }"""),
+])
+
+
+# 7) ControlPlaneApiClient: match the real Go API contract ({"nodes":[...]} and {"egress_ip": ...})
+patch("app/src/main/java/com/example/omega/ControlPlaneApiClient.kt", [
+    ('private data class EgressDto(@param:Json(name = "ip") val ip: String = "")',
+     '''private data class EgressDto(@param:Json(name = "egress_ip") val ip: String = "")
+
+@JsonClass(generateAdapter = true)
+private data class NodesResponseDto(
+    @param:Json(name = "nodes") val nodes: List<ControlPlaneNodeDto> = emptyList()
+)'''),
+    ("""    private val nodeListAdapter = moshi.adapter<List<ControlPlaneNodeDto>>(
+        Types.newParameterizedType(List::class.java, ControlPlaneNodeDto::class.java)
+    )""",
+     "    private val nodeListAdapter = moshi.adapter(NodesResponseDto::class.java)"),
+    ("nodeListAdapter.fromJson(body).orEmpty()",
+     "nodeListAdapter.fromJson(body)?.nodes.orEmpty()"),
 ])
 
 print("wire_xray: all patches applied")
