@@ -1,0 +1,6 @@
+{
+  "name": "Omega Titan",
+  "description": "Dual VPN & Proxy control center with dedicated egress IP verification, 3X-UI/Marzban API client, VLESS/Trojan builder, live network telemetry, and AI workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

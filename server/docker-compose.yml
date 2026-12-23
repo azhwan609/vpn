@@ -1,0 +1,83 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: omega-titan-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-omega_titan}
+      POSTGRES_USER: ${POSTGRES_USER:-omega}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-omega} -d ${POSTGRES_DB:-omega_titan}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: omega-titan-redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    volumes:
+      - redis_data:/data
+
+  control-api:
+    build: ./backend
+    container_name: omega-titan-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-omega}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-omega_titan}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:?Set ADMIN_API_TOKEN in .env}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: omega-titan-wireguard
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: UTC
+      SERVERURL: ${WG_SERVER_URL:-auto}
+      SERVERPORT: ${WG_PORT:-51820}
+      PEERS: ${WG_PEERS:-1}
+      PEERDNS: ${WG_DNS:-1.1.1.1}
+      INTERNAL_SUBNET: 10.88.0.0
+      ALLOWEDIPS: 0.0.0.0/0
+    volumes:
+      - ./wg_config:/config
+      - /lib/modules:/lib/modules:ro
+    ports:
+      - "${WG_PORT:-51820}:51820/udp"
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+
+  proxy-socks5:
+    image: serjs/go-socks5-proxy:latest
+    container_name: omega-titan-socks5
+    restart: unless-stopped
+    environment:
+      REQUIRE_AUTH: "true"
+      PROXY_USER: ${PROXY_USER:?Set PROXY_USER in .env}
+      PROXY_PASSWORD: ${PROXY_PASSWORD:?Set PROXY_PASSWORD in .env}
+      PROXY_PORT: "1080"
+    ports:
+      - "127.0.0.1:${SOCKS5_PORT:-1080}:1080"
+
+volumes:
+  pg_data:
+  redis_data:

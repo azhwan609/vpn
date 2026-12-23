@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Omega Titan</string>
+    <string name="omega_subtitle">Dual VPN &amp; Proxy Infrastructure</string>
+    <string name="vpn_notification_channel">Omega Titan Tunnel</string>
+    <string name="vpn_notification_title">Omega Titan VPN</string>
+    <string name="vpn_notification_text">Protected tunnel routing active</string>
+    <string name="vpn_stop_action">Disconnect</string>
+</resources>

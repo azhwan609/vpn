@@ -1,0 +1,12 @@
+[Interface]
+Address = 10.88.0.1/24
+ListenPort = 51820
+PrivateKey = ${WG_SERVER_PRIVATE_KEY}
+SaveConfig = false
+PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o ${WAN_INTERFACE} -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o ${WAN_INTERFACE} -j MASQUERADE
+
+# Add one [Peer] block per verified client device:
+[Peer]
+PublicKey = ${CLIENT_PUBLIC_KEY}
+AllowedIPs = 10.88.0.2/32
