@@ -85,8 +85,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * THE single Turbo page. The real TUN (including tunnels started from the floating
- * ball) is the source of truth for the power button - never a possibly-stale VM flag.
+ * THE single Turbo page. State can never be misread:
+ * RED button + RED strip = OFF, GREEN button + check + GREEN strip = ON.
+ * The real TUN (including tunnels from the floating ball) is the source of truth.
  */
 @Composable
 fun OmegaDashboardScreen(
@@ -111,7 +112,6 @@ fun OmegaDashboardScreen(
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val connectedAt = (connectionState as? OmegaConnectionState.Connected)?.connectedAtEpochMs
     LaunchedEffect(connectedAt) { while (connectedAt != null) { nowMs = System.currentTimeMillis(); delay(1000L) } }
-    LaunchedEffect(tunnelActive) { if (tunnelActive) nowMs = System.currentTimeMillis() }
     var tunnelSinceMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(tunnelActive) {
         if (tunnelActive && tunnelSinceMs == 0L) tunnelSinceMs = System.currentTimeMillis()
@@ -131,7 +131,23 @@ fun OmegaDashboardScreen(
         OmegaConnectionState.Disconnected -> if (tunnelActive) "Connected" else if (activeNode == null) "No Server" else "Standby"
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp).testTag("omega_dashboard_screen"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // replace marker
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background((if (isConnected) OmegaSuccess else if (isConnecting) Color(0xFFF59E0B) else OmegaError).copy(alpha = 0.20f))
+                .border(1.5.dp, if (isConnected) OmegaSuccess else if (isConnecting) Color(0xFFF59E0B) else OmegaError, RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp).testTag("vpn_status_strip"),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                when {
+                    isConnected -> "\uD83D\uDFE2 ON - VPN CONNECTED \u2713"
+                    isConnecting -> "\uD83D\uDFE1 CONNECTING..."
+                    else -> "\uD83D\uDD34 OFF - VPN DISCONNECTED"
+                },
+                color = if (isConnected) OmegaSuccess else if (isConnecting) Color(0xFFF59E0B) else OmegaError,
+                fontFamily = PlusJakartaSansFamily, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1
+            )
+        }
         if (connectionState is OmegaConnectionState.Failed) StatusBanner(connectionState.reason, OmegaError)
         else if (telemetry.unexpectedIpChangeAlert != null) StatusBanner(telemetry.unexpectedIpChangeAlert!!, Color(0xFFF5A623))
         OmegaGlassCard(cornerRadius = 30.dp, modifier = Modifier.fillMaxWidth().height(250.dp)) {
@@ -161,15 +177,15 @@ fun OmegaDashboardScreen(
                 TurboPowerButton(isConnected = isConnected, isConnecting = isConnecting, hasError = connectionState is OmegaConnectionState.Failed, onClick = { if (activeNode == null && !isConnected) showSetup = true else onPowerToggle() }, modifier = Modifier.padding(bottom = 26.dp).testTag("omega_power_button"))
                 Text(
                     when {
-                        isConnected -> "CONNECTED \u2713 \u00b7 Tap to disconnect"
+                        isConnected -> "ON \uD83D\uDFE2 CONNECTED \u2713 \u00b7 Tap to OFF"
                         connectionState is OmegaConnectionState.Preparing -> (connectionState as OmegaConnectionState.Preparing).message
                         connectionState is OmegaConnectionState.Connecting -> (connectionState as OmegaConnectionState.Connecting).step
                         connectionState is OmegaConnectionState.Verifying -> "Verifying egress\u2026"
                         connectionState is OmegaConnectionState.Failed -> "Retry Turbo"
                         activeNode == null -> "No Server \u00b7 Setup first"
-                        else -> "Connect \u00b7 Turbo"
+                        else -> "OFF \uD83D\uDD34 Tap to ON"
                     },
-                    color = if (isConnected) OmegaSuccess else OmegaTextSecondary, fontFamily = PlusJakartaSansFamily, fontSize = 12.5.sp, fontWeight = if (isConnected) FontWeight.Bold else FontWeight.Medium, maxLines = 1,
+                    color = if (isConnected) OmegaSuccess else if (isConnecting) Color(0xFFF59E0B) else OmegaError, fontFamily = PlusJakartaSansFamily, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp, start = 16.dp, end = 16.dp)
                 )
             }
@@ -208,23 +224,22 @@ fun OmegaDashboardScreen(
             initialVpnUri = activeNode?.shareUri ?: "", initialMtLink = mtProxyLink, onMintRenderNode = onMintRenderNode,
             onDismiss = { showSetup = false },
             onApply = { vpnUri, mtLink ->
-                onApplyTurboSetup(vpnUri, mtLink).onSuccess { showSetup = false; Toast.makeText(context, "Turbo ready: VPN + MTProxy configured", Toast.LENGTH_SHORT).show() }
-                    .onFailure { Toast.makeText(context, it.message ?: "Invalid config", Toast.LENGTH_LONG).show() }
+                onApplyTurboSetup(vpnUri, mtLink).onSuccess { showSetup = false; Toast.makeText(context, "Turbo ready: VPN + MTProxy configured", Toast.LENGTH_SHORT).show() }.onFailure { Toast.makeText(context, it.message ?: "Invalid config", Toast.LENGTH_LONG).show() }
             }
         )
     }
 }
 
-/** Power button that cannot be misread: SOLID GREEN + check badge when on, dark violet when off, red on failure. */
+/** RED = off, GREEN + white check = on, red-dark = failure, spinner = connecting. */
 @Composable
 private fun TurboPowerButton(isConnected: Boolean, isConnecting: Boolean, hasError: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val fill = when {
         isConnected -> listOf(Color(0xFF4ADE80), Color(0xFF16A34A), Color(0xFF14532D))
         hasError -> listOf(Color(0xFF991B1B), Color(0xFF450A0A))
-        else -> listOf(Color(0xFF2A1B54), Color(0xFF0E0922))
+        else -> listOf(Color(0xFFF87171), Color(0xFFDC2626), Color(0xFF7F1D1D))
     }
     Box(modifier.size(144.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(92.dp).shadow(18.dp, CircleShape).clip(CircleShape).background(Brush.radialGradient(fill)).border(2.dp, if (isConnected) Color.White else OmegaLavenderGlow.copy(alpha = 0.65f), CircleShape).clickable(interactionSource = remember { MutableInteractionSource() }, indication = ripple(bounded = true, color = Color.White), onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(92.dp).shadow(18.dp, CircleShape).clip(CircleShape).background(Brush.radialGradient(fill)).border(2.dp, Color.White, CircleShape).clickable(interactionSource = remember { MutableInteractionSource() }, indication = ripple(bounded = true, color = Color.White), onClick = onClick), contentAlignment = Alignment.Center) {
             if (isConnecting) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(42.dp))
             else Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(42.dp))
         }
@@ -236,7 +251,6 @@ private fun TurboPowerButton(isConnected: Boolean, isConnecting: Boolean, hasErr
     }
 }
 
-/** Brand exactly as specified: slow gentle pulse in the hero, above the clock. */
 @Composable
 private fun ShiwaPulseBrand(modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "shiwa_pulse")
@@ -283,10 +297,7 @@ private fun TurboSetupDialog(initialVpnUri: String, initialMtLink: String, onMin
                 OutlinedTextField(value = renderToken, onValueChange = { renderToken = it }, label = { Text("Render WS_ADMIN_TOKEN (Render > omega-ws-core > Environment)") }, minLines = 1, modifier = Modifier.fillMaxWidth())
                 Button(enabled = !mintBusy, onClick = {
                     mintBusy = true; mintStatus = "Contacting your Render server (free tier may take ~1 min to wake)..."
-                    scope.launch {
-                        onMintRenderNode(renderToken).onSuccess { fetched -> vpnUri = fetched; mintStatus = "Render node fetched - now tap Save Turbo" }.onFailure { mintStatus = it.message ?: "Render fetch failed" }
-                        mintBusy = false
-                    }
+                    scope.launch { onMintRenderNode(renderToken).onSuccess { fetched -> vpnUri = fetched; mintStatus = "Render node fetched - now tap Save Turbo" }.onFailure { mintStatus = it.message ?: "Render fetch failed" }; mintBusy = false }
                 }, colors = ButtonDefaults.buttonColors(containerColor = OmegaViolet), modifier = Modifier.fillMaxWidth()) { Text(if (mintBusy) "Fetching..." else "Fetch my Render server", fontWeight = FontWeight.Bold) }
                 mintStatus?.let { Text(it, color = OmegaTextSecondary, fontSize = 11.sp) }
                 OutlinedTextField(value = vpnUri, onValueChange = { vpnUri = it }, label = { Text("VPN config (vless:// or trojan://)") }, minLines = 3, modifier = Modifier.fillMaxWidth())
